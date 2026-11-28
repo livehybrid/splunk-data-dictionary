@@ -27,6 +27,18 @@ concurrency:
   cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
 
 jobs:
+  # The Splunk versions CI tests and Splunkbase lists come from one file in
+  # livehybrid/deploy-splunk-app-action (splunk-versions.json).
+  splunk-versions:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.v.outputs.matrix }}
+      images: ${{ steps.v.outputs.images }}
+      runners: ${{ steps.v.outputs.runners }}
+    steps:
+      - id: v
+        uses: livehybrid/deploy-splunk-app-action/splunk-versions@v1
+
   python:
     name: Python lint + unit tests
     runs-on: ubuntu-latest
@@ -128,7 +140,7 @@ jobs:
   quality-appinspect:
     name: AppInspect CLI (official action, via reusable pipeline)
     needs: node-build
-    uses: livehybrid/deploy-splunk-app-action/.github/workflows/appinspect-cli.yml@main
+    uses: livehybrid/deploy-splunk-app-action/.github/workflows/appinspect-cli.yml@v1
     with:
       # Full estate tag set. Future-failures, if any, are waived with rationale
       # in .appinspect.expect.yaml rather than by omitting the tag.
@@ -139,33 +151,28 @@ jobs:
   quality-appinspect-api:
     name: AppInspect API (official action, via reusable pipeline)
     needs: quality-appinspect
-    uses: livehybrid/deploy-splunk-app-action/.github/workflows/appinspect-api.yml@main
+    uses: livehybrid/deploy-splunk-app-action/.github/workflows/appinspect-api.yml@v1
     secrets:
       splunkbase_username: ${{ secrets.SPLUNKBASE_USERNAME }}
       splunkbase_password: ${{ secrets.SPLUNKBASE_PASSWORD }}
 
   integration:
     name: Integration (live Splunk ${{ matrix.splunk }} in Docker)
-    runs-on: ubuntu-latest
-    needs: node-build
+    # The runner per Splunk version comes from the shared list: 10.4's MongoDB
+    # KV store does not start on the ubuntu-24.04 kernel (SERVER-121912).
+    runs-on: ${{ fromJSON(needs.splunk-versions.outputs.runners)[matrix.splunk] }}
+    needs: [node-build, splunk-versions]
     # Estate policy: Dependabot PRs need build + AppInspect only.
     if: github.actor != 'dependabot[bot]'
     strategy:
       fail-fast: false
       matrix:
-        # 10.0 is the oldest Splunk this app is tested on; 10.6.0 is current
-        # (Postgres-backed KV store, Python 3.13 alongside 3.9).
-        splunk: ["10.0", "10.6.0"]
+        # 10.4 (the supported floor) and the newest 10.6 (Postgres-backed KV store).
+        splunk: ${{ fromJSON(needs.splunk-versions.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
-      # Splunk refuses searches below 5 GB free in its dispatch dir; a Splunk
-      # image or two left ubuntu-24.04 at ~13 GB (TA-aws-health, 26 Nov 2026).
-      # Drop preinstalled toolchains no job here uses.
       - name: Free runner disk
-        run: |
-          df -h / | tail -1
-          sudo rm -r -f /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
-          df -h / | tail -1
+        uses: livehybrid/deploy-splunk-app-action/splunk-docker/free-disk@v1
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -180,7 +187,9 @@ jobs:
         run: npm run build
       - name: Start Splunk + install app (Docker)
         env:
-          SPLUNK_IMAGE: splunk/splunk:${{ matrix.splunk }}
+          # Docker Hub has no floating 10.6 tag: the shared list resolves each
+          # version to its image (10.6 -> newest 10.6.x).
+          SPLUNK_IMAGE: splunk/splunk:${{ fromJSON(needs.splunk-versions.outputs.images)[matrix.splunk] }}
           SPLUNK_PASSWORD: Changeme1!
           WEB_PORT: '8000'
           MGMT_PORT: '8089'
@@ -191,27 +200,25 @@ jobs:
           SPLUNK_USER: admin
           SPLUNK_PASSWORD: Changeme1!
         run: python -m pytest tests/test_mcp_live.py -v
-      - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
       - name: Run live integration tests
+        uses: livehybrid/deploy-splunk-app-action/playwright@v1
         env:
           SPLUNK_WEB_URL: http://127.0.0.1:8000
           SPLUNK_MGMT_URL: https://127.0.0.1:8089
           SPLUNK_USER: admin
           SPLUNK_PASSWORD: Changeme1!
-        run: npm run test:integration
+        with:
+          working-directory: .
+          node-version: "22"
+          command: npm run test:integration
+          artifact-name: integration-playwright-report-${{ matrix.splunk }}
+          results-path: playwright-report/
       - name: Splunk logs (on failure)
         if: failure()
         run: bash scripts/splunk-docker.sh logs 200
       - name: Tear down Splunk
         if: always()
         run: bash scripts/splunk-docker.sh down
-      - name: Upload integration Playwright report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: integration-playwright-report-${{ matrix.splunk }}
-          path: playwright-report/
 
   # The MCP tools through a real Splunk MCP Server, downloaded from Splunkbase
   # (app 7931) with the account the repo already uses to publish. Secrets are
@@ -221,8 +228,10 @@ jobs:
   # job, never a quiet skip.
   mcp:
     name: MCP (Splunk MCP Server ${{ matrix.mcp_server }} on Splunk ${{ matrix.splunk }})
-    runs-on: ubuntu-24.04
-    needs: node-build
+    # The runner per Splunk version comes from the shared list: 10.4's MongoDB
+    # KV store does not start on the ubuntu-24.04 kernel (SERVER-121912).
+    runs-on: ${{ fromJSON(needs.splunk-versions.outputs.runners)[matrix.splunk] }}
+    needs: [node-build, splunk-versions]
     if: >-
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' ||
@@ -230,7 +239,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        splunk: ["10.0", "10.6.0"]
+        splunk: ${{ fromJSON(needs.splunk-versions.outputs.matrix) }}
         # Pinned so a new MCP Server release cannot turn main red unseen; bump it
         # deliberately (Splunkbase app 7931 release list).
         mcp_server: ["2.1.0"]
@@ -238,14 +247,8 @@ jobs:
       MCP_REQUIRED: "1"
     steps:
       - uses: actions/checkout@v7
-      # Splunk refuses searches below 5 GB free in its dispatch dir; a Splunk
-      # image or two left ubuntu-24.04 at ~13 GB (TA-aws-health, 26 Nov 2026).
-      # Drop preinstalled toolchains no job here uses.
       - name: Free runner disk
-        run: |
-          df -h / | tail -1
-          sudo rm -r -f /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
-          df -h / | tail -1
+        uses: livehybrid/deploy-splunk-app-action/splunk-docker/free-disk@v1
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -265,7 +268,9 @@ jobs:
         run: python3 scripts/fetch-splunkbase-app.py 7931 "${{ matrix.mcp_server }}" vendor/Splunk_MCP_Server.tgz
       - name: Start Splunk + install app (Docker)
         env:
-          SPLUNK_IMAGE: splunk/splunk:${{ matrix.splunk }}
+          # Docker Hub has no floating 10.6 tag: the shared list resolves each
+          # version to its image (10.6 -> newest 10.6.x).
+          SPLUNK_IMAGE: splunk/splunk:${{ fromJSON(needs.splunk-versions.outputs.images)[matrix.splunk] }}
           SPLUNK_PASSWORD: Changeme1!
           WEB_PORT: '8000'
           MGMT_PORT: '8089'
@@ -329,20 +334,19 @@ jobs:
     needs: [node-build, quality-appinspect-api, integration, mcp]
     permissions:
       contents: write
-    uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish.yml@main
+    uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish.yml@v1
 
   # Tag runs only: after the GitHub release and Splunk's hosted AppInspect,
   # upload to Splunkbase 9255. Off unless the repo variable
-  # SPLUNKBASE_PUBLISH_ENABLED=true. Versions claimed: 10.0 and 10.6 are tested
-  # in CI, the releases between share their runtimes.
+  # SPLUNKBASE_PUBLISH_ENABLED=true. The compatibility list is the shared
+  # splunk-versions.json, the same file the Splunk matrix uses.
   publish-splunkbase:
     needs: [publish, quality-appinspect-api]
     permissions:
       contents: read
-    uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish-splunkbase.yml@main
+    uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish-splunkbase.yml@v1
     with:
       app_id: "9255"
-      splunk_versions: "10.6,10.5,10.4,10.3,10.2,10.1,10.0"
     secrets:
       splunkbase_username: ${{ secrets.SPLUNKBASE_USERNAME }}
       splunkbase_password: ${{ secrets.SPLUNKBASE_PASSWORD }}
