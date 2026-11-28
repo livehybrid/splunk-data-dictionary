@@ -164,8 +164,8 @@ the build uses Splunk's official **UCC** (`ucc-gen`).
 | **node-build** | `ucc-gen` + Webpack build + package; uploads the tarball as the `dist` artifact. |
 | **quality-appinspect** | AppInspect **CLI** via the reusable pipeline → Splunk's official action (`cloud` tag). |
 | **quality-appinspect-api** | AppInspect **API** (cloud vetting) via the reusable pipeline → Splunk's official action. |
-| **integration** | Boots Splunk 10 in Docker, installs the built app, runs Playwright against the **real** REST handlers + React bundles, tears down. |
-| **mcp** | On Splunk 10.0 and 10.6.0: downloads the Splunk MCP Server (Splunkbase 7931, pinned 2.1.0, bump deliberately) with the repo's Splunkbase credentials, installs it, registers the tools via the app's autoregister endpoint and calls all three through MCP (`MCP_REQUIRED=1`, so a missing server fails rather than skips). Skipped for Dependabot and fork PRs, which get no secrets. Releases require it. |
+| **integration** | Boots Splunk 10.4 and the newest 10.6 in Docker, installs the built app, runs Playwright against the **real** REST handlers + React bundles, tears down. |
+| **mcp** | On Splunk 10.4 and the newest 10.6: downloads the Splunk MCP Server (Splunkbase 7931, pinned 2.1.0, bump deliberately) with the repo's Splunkbase credentials, installs it, registers the tools via the app's autoregister endpoint and calls all three through MCP (`MCP_REQUIRED=1`, so a missing server fails rather than skips). Skipped for Dependabot and fork PRs, which get no secrets. Releases require it. |
 | **licenses** | Regenerates third-party license attribution (`npm run licenses`) and uploads it. |
 | **publish** | On a `v*.*.*` tag: publishes a GitHub Release with the (tag-versioned) tarball, via the reusable `publish.yml`. |
 

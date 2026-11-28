@@ -8,7 +8,7 @@
 #   scripts/splunk-docker.sh down   # stop + remove the container
 #
 # Env:
-#   SPLUNK_IMAGE     (default splunk/splunk:10.0)
+#   SPLUNK_IMAGE     (default splunk/splunk:10.4)
 #   SPLUNK_PASSWORD  (default Changeme1!)
 #   WEB_PORT         host port -> 8000 (default 8000)
 #   MGMT_PORT        host port -> 8089 (default 8089)
@@ -16,7 +16,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SPLUNK_IMAGE="${SPLUNK_IMAGE:-splunk/splunk:10.0}"
+SPLUNK_IMAGE="${SPLUNK_IMAGE:-splunk/splunk:10.4}"
 SPLUNK_PASSWORD="${SPLUNK_PASSWORD:-Changeme1!}"
 WEB_PORT="${WEB_PORT:-8000}"
 MGMT_PORT="${MGMT_PORT:-8089}"
