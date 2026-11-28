@@ -34,6 +34,7 @@ jobs:
     outputs:
       matrix: ${{ steps.v.outputs.matrix }}
       images: ${{ steps.v.outputs.images }}
+      runners: ${{ steps.v.outputs.runners }}
     steps:
       - id: v
         uses: livehybrid/deploy-splunk-app-action/splunk-versions@v1
@@ -157,7 +158,9 @@ jobs:
 
   integration:
     name: Integration (live Splunk ${{ matrix.splunk }} in Docker)
-    runs-on: ubuntu-latest
+    # The runner per Splunk version comes from the shared list: 10.4's MongoDB
+    # KV store does not start on the ubuntu-24.04 kernel (SERVER-121912).
+    runs-on: ${{ fromJSON(needs.splunk-versions.outputs.runners)[matrix.splunk] }}
     needs: [node-build, splunk-versions]
     # Estate policy: Dependabot PRs need build + AppInspect only.
     if: github.actor != 'dependabot[bot]'
@@ -225,7 +228,9 @@ jobs:
   # job, never a quiet skip.
   mcp:
     name: MCP (Splunk MCP Server ${{ matrix.mcp_server }} on Splunk ${{ matrix.splunk }})
-    runs-on: ubuntu-24.04
+    # The runner per Splunk version comes from the shared list: 10.4's MongoDB
+    # KV store does not start on the ubuntu-24.04 kernel (SERVER-121912).
+    runs-on: ${{ fromJSON(needs.splunk-versions.outputs.runners)[matrix.splunk] }}
     needs: [node-build, splunk-versions]
     if: >-
       github.actor != 'dependabot[bot]' &&
