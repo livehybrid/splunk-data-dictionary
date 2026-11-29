@@ -51,6 +51,11 @@ module.exports = {
                     to: STAGE,
                     noErrorOnMissing: true,
                     globOptions: { ignore: ['**/appserver/static/pages/**'] },
+                    // Ship ucc-gen's output as it built it. The appserver
+                    // templates are Mako, not HTML (`${...}`, `<% %>`), and
+                    // webpack 5.113's default minimizer also takes .html
+                    // assets, then fails on their inline scripts.
+                    info: { minimized: true },
                 },
             ],
         }),

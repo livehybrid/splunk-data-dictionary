@@ -97,6 +97,10 @@ jobs:
           node scripts/package.js
           TARBALL=$(ls dist/*.tar.gz | head -1)
           echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+      # webpack copies ucc-gen's output into stage/; its minimizer must not touch
+      # it (5.113 broke on the Mako templates, 5.107 re-minified ucc-gen's JS).
+      - name: ucc-gen output ships byte-identical
+        run: python3 scripts/verify_ucc_copy.py build/data_dictionary_for_splunk "${{ steps.pkg.outputs.tarball }}"
       - name: Verify release version in the package
         # Tag builds only. Reads the tarball; the expected version comes from the
         # ref and git, not from APP_VERSION.
