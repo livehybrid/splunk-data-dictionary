@@ -26,8 +26,8 @@ Pick the closest 2–3 from the dropdown at submission time. Best fits, in order
 
 ## Supported Splunk platform
 
-- Splunk Enterprise 9.x+ (targets 10.x)
-- Splunk Cloud (Victoria experience) — 9.x+
+- Splunk Enterprise 10.4+ (tested on 10.4 and the newest 10.6)
+- Splunk Cloud (Victoria experience)
 - Requires KV Store enabled (default on search heads)
 
 ## Pricing / Support type
