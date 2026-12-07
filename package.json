@@ -29,7 +29,7 @@
   "devDependencies": {
     "@babel/core": "^8.1.3",
     "@babel/preset-env": "^8.0.7",
-    "@babel/preset-react": "^8.0.1",
+    "@babel/preset-react": "^8.1.5",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.0",
     "@splunk/webpack-configs": "^7.0.0",
