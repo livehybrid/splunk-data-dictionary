@@ -221,7 +221,7 @@ jobs:
           SPLUNK_MGMT_URL: https://127.0.0.1:8089
           SPLUNK_USER: admin
           SPLUNK_PASSWORD: Changeme1!
-        run: python -m pytest tests/test_mcp_live.py -v
+        run: python -m pytest tests/test_mcp_live.py tests/test_rbac_refusals_live.py -v -ra
       - name: Run live integration tests
         uses: livehybrid/deploy-splunk-app-action/playwright@v1
         env:
