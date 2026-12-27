@@ -280,24 +280,37 @@ def test_positive_control_autoregister_by_a_caller_with_the_capability_writes_ev
     assert registered_keys() == ({t["tool_id"] for t in SIGNATURES}, {t["name"] for t in SIGNATURES})
 
 
-def test_the_app_conf_reload_trigger_still_registers_the_tools(registered):
-    """Nobody calls autoregister by hand in production: splunkd POSTs it from the
-    app.conf [triggers] entry (reload.tools = http_post /data_dictionary/autoregister)
-    when tools.conf is reloaded. That caller is splunkd itself, not a user with a role,
-    so the caller check must let it through. Start from an empty KV, ask splunkd to
-    reload the tools conf, and wait for the registrations that only the trigger can have written."""
-    clear_registrations()
-    assert registered_keys() == (set(), set())
-    status, body = rest("POST", "/services/configs/conf-tools/_reload")
-    assert status in (200, 201), f"reload: {status} {str(body)[:300]}"
-    want = ({t["tool_id"] for t in SIGNATURES}, {t["name"] for t in SIGNATURES})
-    deadline, got = time.time() + 90, None
+def _wait_registered(want, seconds=90):
+    deadline, got = time.time() + seconds, None
     while time.time() < deadline:
         got = registered_keys()
         if got == want:
             break
         time.sleep(3)
-    assert got == want, f"the reload trigger did not register the tools: have {got}"
+    return got
+
+
+@pytest.mark.parametrize("how", ["reload", "disable-then-enable"])
+def test_the_app_conf_trigger_still_registers_the_tools(registered, how):
+    """Nobody calls autoregister by hand in production: splunkd POSTs it from the app.conf
+    [triggers] entry (reload.tools = http_post /data_dictionary/autoregister) when the app is
+    reloaded or enabled. That caller is splunkd itself, not a user with a role, so the caller
+    check must let it through. Start from an empty KV, make splunkd fire the trigger, and wait
+    for registrations that only the trigger can have written (this test never calls the endpoint).
+    The identity splunkd used is in the audit log the CI job prints afterwards."""
+    clear_registrations()
+    assert registered_keys() == (set(), set())
+    base = f"/services/apps/local/{APP}"
+    if how == "reload":
+        steps = [base + "/_reload"]
+    else:
+        steps = [base + "/disable", base + "/enable"]
+    for path in steps:
+        status, body = rest("POST", path)
+        assert status in (200, 201), f"{path}: {status} {str(body)[:300]}"
+    want = ({t["tool_id"] for t in SIGNATURES}, {t["name"] for t in SIGNATURES})
+    got = _wait_registered(want)
+    assert got == want, f"the app.conf trigger did not register the tools after {how}: have {got}"
 
 
 def test_tools_list_advertises_each_tool_by_its_own_name(mcp):
@@ -341,29 +354,3 @@ def test_index_metadata_returns_the_probe_index(mcp, probe_data):
     assert [r.get("sourcetype") for r in rows] == [PROBE_ST], rows
     assert rows[0].get("data_owner") == PROBE_OWNER, rows[0]
 
-
-def test_probe_which_reload_fires_the_trigger(registered):
-    import sys
-    want = ({t["tool_id"] for t in SIGNATURES}, {t["name"] for t in SIGNATURES})
-    attempts = [
-        ("conf-tools _reload", "POST", "/services/configs/conf-tools/_reload", None),
-        ("app _reload", "POST", f"/services/apps/local/{APP}/_reload", None),
-        ("apps/local _reload", "POST", "/services/apps/local/_reload", None),
-        ("conf-tools refresh", "GET", "/services/configs/conf-tools", {"refresh": "1"}),
-        ("debug refresh", "POST", "/services/admin/conf-tools/_reload", None),
-        ("disable app", "POST", f"/services/apps/local/{APP}/disable", None),
-        ("enable app", "POST", f"/services/apps/local/{APP}/enable", None),
-        ("app update", "POST", f"/services/apps/local/{APP}", {"visible": "1"}),
-    ]
-    for label, method, path, params in attempts:
-        clear_registrations()
-        st, body = rest(method, path, params=params if method == "GET" else None, form=params if method == "POST" else None)
-        got = None
-        for _ in range(8):
-            time.sleep(3)
-            got = registered_keys()
-            if got == want:
-                break
-        print(f"PROBE {label}: HTTP {st} registered={got == want}", file=sys.stderr, flush=True)
-        if label == "disable app":
-            time.sleep(2)
