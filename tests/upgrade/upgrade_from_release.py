@@ -257,6 +257,8 @@ def upgrade():
     out["role"] = req("GET", "/services/authorization/roles/" + ROLE, params={"output_mode": "json"})
     out["macro"] = req("GET", f"/servicesNS/nobody/{APP}/configs/conf-macros/{MACRO}", params={"output_mode": "json"})
     out["catalog_after"] = bool(_catalog_rows())
+    print(f"UPGRADE-OBSERVATION catalog lookup rows before={out['catalog_before']} after={out['catalog_after']} "
+          f"release={out['release_version']} build={out['new_version']}", flush=True)
     out["rebuild_after"] = req("POST", "/services/data_dictionary/build-catalog")[0]
     yield out
 

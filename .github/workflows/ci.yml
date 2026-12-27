@@ -277,7 +277,7 @@ jobs:
           export UPGRADE_FROM="$(ls release/data_dictionary_for_splunk-*.tar.gz | head -1)"
           export NEW_BUILD="$(ls dist/data_dictionary_for_splunk-*.tar.gz | head -1)"
           echo "release: $UPGRADE_FROM  build: $NEW_BUILD"
-          python -m pytest tests/upgrade/upgrade_from_release.py -v -ra
+          python -m pytest tests/upgrade/upgrade_from_release.py -v -ra -s
       - name: Splunk logs (on failure)
         if: failure()
         run: |
