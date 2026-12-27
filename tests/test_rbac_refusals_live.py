@@ -19,6 +19,7 @@ import base64
 import json
 import os
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -96,11 +97,18 @@ def kv(collection):
 
 
 def catalog_dispatches():
-    """How many times the catalog saved search has been dispatched (its history)."""
+    """How many search jobs and history entries the catalog saved search has.
+    Read as admin straight from splunkd; a dispatch made with the system token
+    shows up in the job list (label = the saved search name) at once and in the
+    saved search's history once the job is done."""
     st, body = req("GET", f"/servicesNS/nobody/{APP}/saved/searches/{urllib.parse.quote(CATALOG_SEARCH, safe='')}/history",
                    params={"output_mode": "json", "count": 0})
     assert st == 200, f"saved search history -> {st}: {str(body)[:200]}"
-    return len(body.get("entry", []))
+    history = len(body.get("entry", []))
+    st, body = req("GET", "/services/search/jobs", params={"output_mode": "json", "count": 0})
+    assert st == 200, f"search jobs -> {st}: {str(body)[:200]}"
+    jobs = len([e for e in body.get("entry", []) if e["content"].get("label") == CATALOG_SEARCH])
+    return history + jobs
 
 
 def state():
@@ -173,7 +181,10 @@ def test_positive_control_the_same_requests_work_with_the_capability(caller):
     before = catalog_dispatches()
     status, body = req("POST", "/services/data_dictionary/build-catalog", **as_user(caller))
     assert status in (200, 201, 202), (status, body)
-    assert catalog_dispatches() == before + 1, "the permitted build-catalog did not dispatch the search"
+    deadline = time.time() + 40
+    while time.time() < deadline and catalog_dispatches() <= before:
+        time.sleep(2)
+    assert catalog_dispatches() > before, "the permitted build-catalog did not dispatch the search"
 
 
 @pytest.mark.xfail(strict=True, reason=(
