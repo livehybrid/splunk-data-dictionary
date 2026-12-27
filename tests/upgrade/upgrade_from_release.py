@@ -353,6 +353,11 @@ def test_the_edited_macro_in_local_survived(upgrade):
     assert body["entry"][0]["content"]["definition"] == MACRO_VALUE
 
 
+def test_the_built_catalog_lookup_survived(upgrade):
+    assert upgrade["catalog_before"], "precondition: the release built no catalog" + _diag(upgrade)
+    assert upgrade["catalog_after"], "the upgrade wiped the catalog lookup; nothing rebuilds it (no schedule)" + _diag(upgrade)
+
+
 def test_the_catalog_can_be_rebuilt_after_the_upgrade(upgrade):
     assert upgrade["rebuild_after"] in (200, 201, 202), upgrade["rebuild_after"]
     deadline = time.time() + 120
