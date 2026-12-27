@@ -340,3 +340,30 @@ def test_index_metadata_returns_the_probe_index(mcp, probe_data):
     rows = rows_of(mcp.call("data_dictionary_index_metadata", {"index": PROBE_INDEX}))
     assert [r.get("sourcetype") for r in rows] == [PROBE_ST], rows
     assert rows[0].get("data_owner") == PROBE_OWNER, rows[0]
+
+
+def test_probe_which_reload_fires_the_trigger(registered):
+    import sys
+    want = ({t["tool_id"] for t in SIGNATURES}, {t["name"] for t in SIGNATURES})
+    attempts = [
+        ("conf-tools _reload", "POST", "/services/configs/conf-tools/_reload", None),
+        ("app _reload", "POST", f"/services/apps/local/{APP}/_reload", None),
+        ("apps/local _reload", "POST", "/services/apps/local/_reload", None),
+        ("conf-tools refresh", "GET", "/services/configs/conf-tools", {"refresh": "1"}),
+        ("debug refresh", "POST", "/services/admin/conf-tools/_reload", None),
+        ("disable app", "POST", f"/services/apps/local/{APP}/disable", None),
+        ("enable app", "POST", f"/services/apps/local/{APP}/enable", None),
+        ("app update", "POST", f"/services/apps/local/{APP}", {"visible": "1"}),
+    ]
+    for label, method, path, params in attempts:
+        clear_registrations()
+        st, body = rest(method, path, params=params if method == "GET" else None, form=params if method == "POST" else None)
+        got = None
+        for _ in range(8):
+            time.sleep(3)
+            got = registered_keys()
+            if got == want:
+                break
+        print(f"PROBE {label}: HTTP {st} registered={got == want}", file=sys.stderr, flush=True)
+        if label == "disable app":
+            time.sleep(2)

@@ -17,7 +17,7 @@ test every other write handler in this app applies (common.user_can_edit).
 import importlib.util
 import json
 import os
-import sys
+import time
 import urllib.parse
 
 from splunk.persistconn.application import PersistentServerConnectionApplication
@@ -36,6 +36,18 @@ APP = "data_dictionary_for_splunk"
 SIG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                    "appserver", "static", "tool_input_payload_signatures.json")
 KV = "/servicesNS/nobody/Splunk_MCP_Server/storage/collections/data"
+
+
+def _audit(line):
+    """One line per call in $SPLUNK_HOME/var/log/splunk/data_dictionary_autoregister.log
+    (who called, allowed or refused). Never raises: the log must not break a reload."""
+    try:
+        path = os.path.join(os.environ.get("SPLUNK_HOME", "/opt/splunk"), "var", "log", "splunk",
+                            "data_dictionary_autoregister.log")
+        with open(path, "a") as fh:
+            fh.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z"), line))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _status(resp):
@@ -119,10 +131,11 @@ class AutoRegisterHandler(PersistentServerConnectionApplication):
             req = json.loads(in_string) if in_string else {}
             caller_key = common.get_session_key(req)
             who, roles, caps = common.current_context(caller_key) if caller_key else ("", [], [])
-            sys.stderr.write("autoregister caller user=%r session_user=%r roles=%r edit=%s\n" % (
-                who, (req.get("session") or {}).get("user"), roles,
-                common.EDIT_CAPABILITY in caps or "admin_all_objects" in caps))
-            if not (common.EDIT_CAPABILITY in caps or "admin_all_objects" in caps):
+            allowed = common.EDIT_CAPABILITY in caps or "admin_all_objects" in caps
+            _audit("%s autoregister user=%r session_user=%r roles=%r method=%r allowed=%s" % (
+                "ALLOWED" if allowed else "REFUSED", who, (req.get("session") or {}).get("user"), roles,
+                req.get("method"), allowed))
+            if not allowed:
                 return common.json_response({
                     "error": "forbidden",
                     "message": "You do not have permission to register the Data Dictionary MCP tools. "

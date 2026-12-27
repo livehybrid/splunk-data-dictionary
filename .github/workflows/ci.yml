@@ -296,7 +296,10 @@ jobs:
           MCP_TOKEN_FILE: .tmp/integration-mcp-token
           SPLUNK_USER: admin
           SPLUNK_PASSWORD: Changeme1!
-        run: python -m pytest tests/test_mcp_server_live.py -v -ra
+        run: python -m pytest tests/test_mcp_server_live.py -v -ra -s
+      - name: PROBE audit log
+        if: always()
+        run: docker exec dd_integration_splunk sh -c 'cat /opt/splunk/var/log/splunk/data_dictionary_autoregister.log' || true
       - name: Splunk and MCP Server logs (on failure)
         if: failure()
         run: |
