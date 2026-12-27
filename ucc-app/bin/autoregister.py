@@ -10,10 +10,14 @@ Cloud vs Enterprise aware:
     collections from this app's signatures file. Idempotent (full-doc replace by _key).
 
 Also callable directly (POST /services/data_dictionary/autoregister) as a one-shot.
-Runs with passSystemAuth=true (system session key).
+Runs with passSystemAuth=true (system session key), so the CALLER is checked before
+anything is written: it needs edit_data_dictionary (or admin_all_objects), the same
+test every other write handler in this app applies (common.user_can_edit).
 """
+import importlib.util
 import json
 import os
+import time
 import urllib.parse
 
 from splunk.persistconn.application import PersistentServerConnectionApplication
@@ -23,10 +27,27 @@ try:
 except Exception:  # pragma: no cover - only importable inside splunkd
     rest = None
 
+_bin_dir = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location("common", os.path.join(_bin_dir, "common.py"))
+common = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(common)
+
 APP = "data_dictionary_for_splunk"
 SIG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                    "appserver", "static", "tool_input_payload_signatures.json")
 KV = "/servicesNS/nobody/Splunk_MCP_Server/storage/collections/data"
+
+
+def _audit(line):
+    """One line per call in $SPLUNK_HOME/var/log/splunk/data_dictionary_autoregister.log
+    (who called, allowed or refused). Never raises: the log must not break a reload."""
+    try:
+        path = os.path.join(os.environ.get("SPLUNK_HOME", "/opt/splunk"), "var", "log", "splunk",
+                            "data_dictionary_autoregister.log")
+        with open(path, "a") as fh:
+            fh.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z"), line))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _status(resp):
@@ -108,6 +129,19 @@ class AutoRegisterHandler(PersistentServerConnectionApplication):
     def handle(self, in_string):
         try:
             req = json.loads(in_string) if in_string else {}
+            caller_key = common.get_session_key(req)
+            who, roles, caps = common.current_context(caller_key) if caller_key else ("", [], [])
+            allowed = common.EDIT_CAPABILITY in caps or "admin_all_objects" in caps
+            _audit("%s autoregister user=%r session_user=%r roles=%r method=%r allowed=%s" % (
+                "ALLOWED" if allowed else "REFUSED", who, (req.get("session") or {}).get("user"), roles,
+                req.get("method"), allowed))
+            if not allowed:
+                return common.json_response({
+                    "error": "forbidden",
+                    "message": "You do not have permission to register the Data Dictionary MCP tools. "
+                               'Ask an administrator to grant the "{}" capability to your role.'.format(common.EDIT_CAPABILITY),
+                    "capability": common.EDIT_CAPABILITY,
+                }, status=403)
             sk = req.get("system_authtoken") or (req.get("session") or {}).get("authtoken")
             if rest is None or not sk:
                 return {"payload": json.dumps({"ok": False, "error": "no system session key"}), "status": 200}
