@@ -32,7 +32,6 @@ import os
 import ssl
 import subprocess
 import tarfile
-import tempfile
 import time
 import urllib.error
 import urllib.parse
