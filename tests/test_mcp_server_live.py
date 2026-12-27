@@ -74,10 +74,11 @@ pytestmark = pytest.mark.skipif(bool(_missing), reason=f"live MCP env absent ({'
 # --------------------------------------------------------------------------- #
 # HTTP
 # --------------------------------------------------------------------------- #
-def rest(method, path, *, form=None, data=None, params=None):
+def rest(method, path, *, form=None, data=None, params=None, user=None, pw=None):
     import base64
     url = MGMT + path + ("?" + urllib.parse.urlencode(params) if params else "")
-    headers = {"Authorization": "Basic " + base64.b64encode(f"{ADMIN}:{PW}".encode()).decode()}
+    creds = f"{user or ADMIN}:{pw or PW}".encode()
+    headers = {"Authorization": "Basic " + base64.b64encode(creds).decode()}
     body = None
     if form is not None:
         body = urllib.parse.urlencode(form).encode()
@@ -219,6 +220,84 @@ def test_autoregister_writes_every_tool(registered):
                            params={"output_mode": "json"})
         assert status == 200, f"{t['tool_id']} not in mcp_tools: {status}"
         assert doc.get("name") == t["name"]
+
+
+def clear_registrations():
+    for t in SIGNATURES:
+        rest("DELETE", f"{KV_MCP}/mcp_tools/{urllib.parse.quote(t['tool_id'], safe='')}")
+        rest("DELETE", f"{KV_MCP}/mcp_tools_enabled/{urllib.parse.quote(t['name'], safe='')}")
+
+
+def registered_keys():
+    """(mcp_tools _keys, mcp_tools_enabled _keys) of the app's tools, read from the
+    MCP Server's KV as admin: a route the app's handler never uses."""
+    found = []
+    for coll in ("mcp_tools", "mcp_tools_enabled"):
+        status, rows = rest("GET", f"{KV_MCP}/{coll}", params={"output_mode": "json", "limit": 1000})
+        assert status == 200 and isinstance(rows, list), f"KV {coll} -> {status}: {str(rows)[:200]}"
+        found.append({r["_key"] for r in rows})
+    wanted_ids = {t["tool_id"] for t in SIGNATURES}
+    wanted_names = {t["name"] for t in SIGNATURES}
+    return found[0] & wanted_ids, found[1] & wanted_names
+
+
+AR_USER_PW = "dd-AR-passw0rd!"
+AR_USERS = {"dd_ar_user": "user", "dd_ar_power": "power", "dd_ar_editor": "dd_ar_editor_role"}
+
+
+@pytest.fixture(scope="module")
+def autoregister_callers():
+    rest("POST", "/services/authorization/roles",
+         form={"name": "dd_ar_editor_role", "imported_roles": "user", "capabilities": "edit_data_dictionary"})
+    for name, role in AR_USERS.items():
+        status, body = rest("POST", "/services/authentication/users", form={
+            "name": name, "password": AR_USER_PW, "roles": role, "force-change-pass": "false"})
+        assert status in (200, 201), f"create {name}: {status} {str(body)[:200]}"
+    yield
+    for name in AR_USERS:
+        rest("DELETE", "/services/authentication/users/" + name)
+    rest("DELETE", "/services/authorization/roles/dd_ar_editor_role")
+
+
+@pytest.mark.parametrize("caller", ["dd_ar_user", "dd_ar_power"])
+def test_autoregister_by_a_caller_without_the_capability_writes_nothing(registered, autoregister_callers, caller):
+    clear_registrations()
+    try:
+        assert registered_keys() == (set(), set()), "could not empty the MCP Server's KV first"
+        status, body = rest("POST", "/services/data_dictionary/autoregister", user=caller, pw=AR_USER_PW)
+        assert status == 403, f"{caller}: {status} {str(body)[:200]}"
+        assert registered_keys() == (set(), set()), f"{caller} was refused but registrations were written"
+    finally:
+        rest("POST", "/services/data_dictionary/autoregister")  # put the tools back for the tests below
+
+
+def test_positive_control_autoregister_by_a_caller_with_the_capability_writes_every_tool(registered, autoregister_callers):
+    """Same request, same empty KV, capable role: this is what makes the empty KV above mean something."""
+    clear_registrations()
+    assert registered_keys() == (set(), set())
+    status, body = rest("POST", "/services/data_dictionary/autoregister", user="dd_ar_editor", pw=AR_USER_PW)
+    assert status == 200 and body.get("ok") is True, f"{status} {str(body)[:300]}"
+    assert registered_keys() == ({t["tool_id"] for t in SIGNATURES}, {t["name"] for t in SIGNATURES})
+
+
+def test_the_app_conf_reload_trigger_still_registers_the_tools(registered):
+    """Nobody calls autoregister by hand in production: splunkd POSTs it from the
+    app.conf [triggers] entry (reload.tools = http_post /data_dictionary/autoregister)
+    when tools.conf is reloaded. That caller is splunkd itself, not a user with a role,
+    so the caller check must let it through. Start from an empty KV, ask splunkd to
+    reload the tools conf, and wait for the registrations that only the trigger can have written."""
+    clear_registrations()
+    assert registered_keys() == (set(), set())
+    status, body = rest("POST", "/services/configs/conf-tools/_reload")
+    assert status in (200, 201), f"reload: {status} {str(body)[:300]}"
+    want = ({t["tool_id"] for t in SIGNATURES}, {t["name"] for t in SIGNATURES})
+    deadline, got = time.time() + 90, None
+    while time.time() < deadline:
+        got = registered_keys()
+        if got == want:
+            break
+        time.sleep(3)
+    assert got == want, f"the reload trigger did not register the tools: have {got}"
 
 
 def test_tools_list_advertises_each_tool_by_its_own_name(mcp):

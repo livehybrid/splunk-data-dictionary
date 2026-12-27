@@ -187,13 +187,21 @@ def test_positive_control_the_same_requests_work_with_the_capability(caller):
     assert catalog_dispatches() > before, "the permitted build-catalog did not dispatch the search"
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "REAL FAULT: ucc-app/bin/autoregister.py AutoRegisterHandler.handle never checks the caller. Any authenticated "
-    "user (the stock 'user' role) POSTing /services/data_dictionary/autoregister makes the app write its MCP tool "
-    "registrations into the Splunk MCP Server's KV store with the system token (passSystemAuth). Expected 403."))
-def test_autoregister_is_refused_to_a_caller_without_the_capability():
-    status, body = req("POST", "/services/data_dictionary/autoregister", **as_user("dd_rf_user"))
-    assert status == 403, f"a plain 'user' triggered a system-privileged registration: {status} {str(body)[:200]}"
+@pytest.mark.parametrize("caller", REFUSED_CALLERS)
+def test_autoregister_is_refused_to_a_caller_without_the_capability(caller):
+    status, body = req("POST", "/services/data_dictionary/autoregister", **as_user(caller))
+    assert status == 403, f"{caller} triggered a system-privileged registration: {status} {str(body)[:200]}"
+    assert isinstance(body, dict) and body.get("capability") == "edit_data_dictionary", body
+
+
+@pytest.mark.parametrize("caller", ALLOWED_CALLERS + [ADMIN])
+def test_positive_control_autoregister_runs_for_a_capable_caller(caller):
+    """Without this, the 403 above could be a wrong URL, not the check. (The MCP
+    Server is absent in this job, so only the answer is checked here; that the
+    KV is written or left alone is proved in test_mcp_server_live.py.)"""
+    kwargs = {} if caller == ADMIN else as_user(caller)
+    status, body = req("POST", "/services/data_dictionary/autoregister", **kwargs)
+    assert status == 200 and isinstance(body, dict) and body.get("ok") is True, (caller, status, str(body)[:200])
 
 
 def test_the_capability_is_inherited_through_imported_roles():
