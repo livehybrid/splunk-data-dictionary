@@ -242,6 +242,65 @@ jobs:
         if: always()
         run: bash scripts/splunk-docker.sh down
 
+  # The latest GitHub release -> this build, on real Splunk: what users stored in
+  # the KV store, a role's capability and a locally edited macro must survive.
+  # Starts from a Splunk with no Data Dictionary and installs both tarballs with
+  # Splunk's own `splunk install app -update 1` (tests/upgrade/upgrade_from_release.py).
+  upgrade:
+    name: Upgrade from the latest release (live Splunk ${{ matrix.splunk }} in Docker)
+    runs-on: ${{ fromJSON(needs.splunk-versions.outputs.runners)[matrix.splunk] }}
+    timeout-minutes: 45
+    needs: [node-build, splunk-versions]
+    if: github.actor != 'dependabot[bot]'
+    strategy:
+      fail-fast: false
+      matrix:
+        splunk: ${{ fromJSON(needs.splunk-versions.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Free runner disk
+        uses: livehybrid/deploy-splunk-app-action/splunk-docker/free-disk@v1
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.10'
+      - name: Download this build
+        uses: actions/download-artifact@v7
+        with:
+          name: dist
+          path: dist
+      - name: Download the latest release tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern 'data_dictionary_for_splunk-*.tar.gz' --dir release
+      - name: Start Splunk with no Data Dictionary installed
+        env:
+          SPLUNK_IMAGE: splunk/splunk:${{ fromJSON(needs.splunk-versions.outputs.images)[matrix.splunk] }}
+        run: |
+          docker run -d --name dd_upgrade_splunk -p 8000:8000 -p 8089:8089 \
+            -e SPLUNK_START_ARGS=--accept-license \
+            -e SPLUNK_GENERAL_TERMS=--accept-sgt-current-at-splunk-com \
+            -e SPLUNK_PASSWORD='Changeme1!' \
+            "$SPLUNK_IMAGE"
+      - name: Upgrade test
+        env:
+          SPLUNK_MGMT_URL: https://127.0.0.1:8089
+          SPLUNK_PASSWORD: Changeme1!
+          CONTAINER: dd_upgrade_splunk
+        run: |
+          pip install pytest
+          export UPGRADE_FROM="$(ls release/data_dictionary_for_splunk-*.tar.gz | head -1)"
+          export NEW_BUILD="$(ls dist/data_dictionary_for_splunk-*.tar.gz | head -1)"
+          echo "release: $UPGRADE_FROM  build: $NEW_BUILD"
+          python -m pytest tests/upgrade/upgrade_from_release.py -v -ra -s
+      - name: Splunk logs (on failure)
+        if: failure()
+        run: |
+          docker logs --tail 200 dd_upgrade_splunk || true
+          docker exec dd_upgrade_splunk sh -c 'tail -n 80 /opt/splunk/var/log/splunk/splunkd.log; ls /opt/splunk/etc/apps/data_dictionary_for_splunk' || true
+      - name: Tear down Splunk
+        if: always()
+        run: docker rm -f dd_upgrade_splunk || true
+
   # The MCP tools through a real Splunk MCP Server, downloaded from Splunkbase
   # (app 7931) with the account the repo already uses to publish. Secrets are
   # withheld from Dependabot and from pull requests opened from forks, so the job
@@ -355,7 +414,7 @@ jobs:
   publish:
     name: Publish release (tarball -> GitHub Release, via reusable pipeline)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [node-build, js-unit, quality-appinspect-api, integration, mcp]
+    needs: [node-build, js-unit, quality-appinspect-api, integration, mcp, upgrade]
     permissions:
       contents: write
     uses: livehybrid/deploy-splunk-app-action/.github/workflows/publish.yml@v1
