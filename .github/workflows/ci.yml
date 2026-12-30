@@ -41,20 +41,28 @@ jobs:
         uses: livehybrid/deploy-splunk-app-action/splunk-versions@v1
 
   python:
-    name: Python lint + unit tests
+    name: Python lint + unit tests (${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.13 is what Splunk 10.4+ runs the REST handlers on; 3.10 is the tooling floor.
+        python: ['3.10', '3.13']
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.10'
+          python-version: ${{ matrix.python }}
       - name: Install tools
         run: pip install --upgrade pip ruff pytest pytest-cov
       - name: Ruff lint
         run: ruff check tests ucc-app/bin
-      - name: Pytest (tool-signature invariants; live MCP tests auto-skip)
-        run: pytest tests
+      - name: Pytest (REST handler unit tests, tool-signature invariants; live MCP tests auto-skip)
+        # tests/unit runs every handler in ucc-app/bin against a fake splunkd (no Splunk).
+        run: pytest tests -ra -p no:cacheprovider
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
 
   js-unit:
     name: JS unit tests (REST client + page helpers)
