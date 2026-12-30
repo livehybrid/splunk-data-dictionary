@@ -148,6 +148,9 @@ jobs:
       # Splunkbase (info.license.text, 2026-07-23).
       - name: SLIM parity - manifest file references resolve in the tarball
         run: python3 scripts/verify_manifest_refs.py "${{ steps.pkg.outputs.tarball }}"
+      # Reads the tarball, so whatever the build did to restmap.conf is what is checked.
+      - name: Every Python REST handler in the tarball requires 3.13
+        run: python3 scripts/verify_python_required.py "${{ steps.pkg.outputs.tarball }}"
       - name: Upload package (consumed by the reusable AppInspect workflows as 'dist')
         uses: actions/upload-artifact@v7
         with:

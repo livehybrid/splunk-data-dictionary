@@ -179,6 +179,6 @@ the build uses Splunk's official **UCC** (`ucc-gen`).
 
 ## Requirements
 
-- Splunk Enterprise or Cloud 9.x+ (targets 10.x; `python.required = python3`).
+- Splunk Enterprise or Cloud 10.4+ (tested on 10.4 and 10.6). The REST handlers declare `python.required = 3.13`.
 - KV store enabled (default on search heads).
 - For the MCP tools: a Splunk MCP Server that imports app tool signatures.
