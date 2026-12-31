@@ -160,7 +160,7 @@ the build uses Splunk's official **UCC** (`ucc-gen`).
 
 | Job | What it does |
 | --- | --- |
-| **python** | `ruff` + `pytest` (tool-signature invariants; live MCP tests skip here, they run in **mcp**). |
+| **python** | `ruff` + `pytest` on Python 3.10 and 3.13: unit tests of every REST handler in `ucc-app/bin` against a fake splunkd (`tests/unit`), and the tool-signature invariants (live MCP tests skip here, they run in **mcp**). |
 | **node-build** | `ucc-gen` + Webpack build + package; uploads the tarball as the `dist` artifact. |
 | **quality-appinspect** | AppInspect **CLI** via the reusable pipeline → Splunk's official action (`cloud` tag). |
 | **quality-appinspect-api** | AppInspect **API** (cloud vetting) via the reusable pipeline → Splunk's official action. |
